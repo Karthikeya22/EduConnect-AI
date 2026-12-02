@@ -20,6 +20,9 @@ def _lock_hash(score: Any, anchor: str, claim_type: str) -> str:
 
 def pin_evidence_lock(verdict: dict[str, Any], claim_type: ClaimType | str) -> EvidenceLock:
     score = verdict.get("score")
+    max_score = verdict.get("max_score")
+    if isinstance(score, (int, float)) and isinstance(max_score, (int, float)):
+        score = max(0.0, min(float(score), float(max_score)))
     anchor = str(verdict.get("evidence_anchor") or "")
     ct = str(claim_type or "unresolved")
     return EvidenceLock(

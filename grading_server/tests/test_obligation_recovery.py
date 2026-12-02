@@ -507,6 +507,19 @@ def test_post_verify_output_mutation_restored():
     assert restored.get("evidence_lock_restored") is True
 
 
+def test_lock_restore_never_exceeds_criterion_max():
+    v = _verdict(score=2.25, status="full", evidence_anchor="quoted text")
+    v["max_score"] = 2
+    v["criterion_claim"] = {"claim_type": "demonstrated", "review_reasons": []}
+    # Lock pinned before clamping (fresh) and a stale lock saved with an over-max score.
+    fresh = pin_evidence_lock(v, "demonstrated")
+    stale = fresh.model_copy(update={"score": 2.25})
+    assert fresh.score == 2
+    for lock in (fresh, stale):
+        clamped = {**v, "score": 2.0, "evidence_lock": lock.model_dump(), "evidence_verified": True}
+        assert _restore_evidence_lock_if_violated(clamped)["score"] <= 2
+
+
 def test_gate_keep_supported_zero_unit():
     units = build_source_ledger("Fully available text with no methods.")
     for u in units:

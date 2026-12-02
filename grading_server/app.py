@@ -3053,6 +3053,9 @@ def _restore_evidence_lock_if_violated(v: dict) -> dict:
     # Invalidate silent mutation of verified omission judgments.
     restored = dict(v)
     restored["score"] = lock.score
+    if lock.score is not None and v.get("max_score") is not None:
+        # Locks saved before pin-time clamping may hold an over-max score.
+        restored["score"] = max(0.0, min(float(lock.score), _as_points(v.get("max_score"))))
     restored["evidence_anchor"] = lock.evidence_anchor
     claim = dict(restored.get("criterion_claim") or {})
     claim["claim_type"] = lock.claim_type
