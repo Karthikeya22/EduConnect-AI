@@ -1,0 +1,4 @@
+# Vercel builds only the Vite frontend; the Python backend deploys on Render.
+requirements.txt
+streamlit_app.py
+grading_server/
