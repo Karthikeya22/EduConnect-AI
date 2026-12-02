@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable
 
 from grading_server.copilot import llm as copilot_llm
@@ -408,15 +409,38 @@ def handle_turn(
             "criterion_id": criterion_id,
             "interpretation": "liberal_but_explicit" if intent == "criterion_interpretation" else "policy_edit",
         }
+        if intent == "instructor_score_override" and not re.search(r"\d", req.text):
+            text = "What score should this student get? Include the number, for example \"set the score to 95\"."
+            conv.messages.append(_msg("assistant", text))
+            store.save_conversation(conv)
+            return TurnResponse(
+                conversation_id=cid,
+                assistant_text=text,
+                clarification=text,
+                intent="clarify",
+                status_announcement="A score change needs a number.",
+            )
         if intent == "instructor_score_override":
             bonus = next((n.split(":", 1)[1] for n in parsed.notes if n.startswith("bonus_points:")), None)
+            bonus_n = float(bonus) if bonus else None
+            amount = re.search(r"(\d+(?:\.\d+)?)", req.text)
+            absolute = None if bonus_n is not None or not amount else float(amount.group(1))
+            selected = ((req.context or {}).get("selected_student") or {})
+            ai_total = ((selected.get("ai_grade") or {}).get("total"))
+            base = float(ai_total) if isinstance(ai_total, (int, float)) else None
+            if base is None:
+                shown = re.search(r"(\d+(?:\.\d+)?)", str(selected.get("grade") or ""))
+                base = float(shown.group(1)) if shown else None
+            resulting = (base + bonus_n) if bonus_n is not None and base is not None else absolute
             payload = {
                 "override": True,
                 "not_evidence_derived": True,
                 "note": "Explicit instructor override — not an AI/evidence grade.",
+                "base_score": base,
+                "resulting_score": resulting,
             }
-            if bonus:
-                payload["bonus_points"] = bonus
+            if bonus_n is not None:
+                payload["bonus_points"] = bonus_n
         if intent == "submission_exception":
             payload["rationale_required"] = True
             payload["do_not_generalize"] = True
@@ -455,13 +479,29 @@ def handle_turn(
         if scope_kind == "submission":
             targets = [req.submission_id] if req.submission_id else []
         if intent == "instructor_score_override":
+            resulting = payload.get("resulting_score")
             bonus = payload.get("bonus_points")
-            who = "this student"
-            summary = f"Add {bonus} points for {who}." if bonus else f"Change the score for {who}."
-            text = (
-                f"Got it — {summary.rstrip('.')} on the draft grade. "
-                "Tap Yes to apply. Nothing is sent to Canvas until you publish."
-            )
+            if resulting is not None:
+                summary = f"Set this student's draft score to {resulting:g}."
+                text = (
+                    f"Got it — the draft score becomes {resulting:g}. "
+                    "Tap Yes to apply it. Nothing is sent to Canvas."
+                )
+            else:
+                text = (
+                    "I need a draft score on screen, or an exact score such as \"set the score to 95\"."
+                    if bonus is not None
+                    else "What score should this student get? Include the number."
+                )
+                conv.messages.append(_msg("assistant", text))
+                store.save_conversation(conv)
+                return TurnResponse(
+                    conversation_id=cid,
+                    assistant_text=text,
+                    clarification=text,
+                    intent="clarify",
+                    status_announcement="A score change needs a resulting score.",
+                )
             kind = "instructor_override"
         elif intent == "submission_exception":
             summary = "Apply a one-time exception for this student only."
@@ -601,13 +641,21 @@ def _confirm(
         )
 
     job = out.get("job")
-    if job and req.confirm_action == "run_regrade" and grade_one:
+    if job and grade_one and req.confirm_action in ("run_regrade", "save_instruction"):
         job = start_approved_draft_regrade(job, grade_one=grade_one, load_original=load_original)
 
     inst = out.get("instruction")
     proposal = out.get("proposal")
+    applied = None
+    if job and job.results:
+        for row in job.results.values():
+            if isinstance(row, dict) and row.get("total_score") is not None:
+                applied = row["total_score"]
+                break
     if req.confirm_action == "reject":
         text = "Proposal rejected. No policy or grades were changed."
+    elif applied is not None:
+        text = f"Draft score is now {applied:g}. Nothing was sent to Canvas."
     elif req.confirm_action == "save_instruction":
         text = (
             f"Instruction saved"

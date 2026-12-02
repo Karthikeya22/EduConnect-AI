@@ -123,15 +123,31 @@ def confirm_copilot_proposal(proposal_id: str):
     )
 
     def grade_one(sid: str):
-        # Draft placeholder that preserves publication containment — does not call Canvas.
-        # Callers may replace by posting through /api/grade externally; job stores drafts only.
+        # An instructor override applies the score frozen on the proposal.
+        # A plain regrade still does not call the model from this route.
+        proposal = store.get_proposal(proposal_id)
+        payload = {}
+        if proposal and proposal.instruction_draft:
+            payload = proposal.instruction_draft.payload or {}
+        score = payload.get("resulting_score")
+        if score is None:
+            return {
+                "submission_id": sid,
+                "total_score": None,
+                "assessment_status": "draft_pending_pipeline",
+                "draft": True,
+                "publication_blocked": True,
+                "note": "Invoke existing /api/grade per submission under the pinned policy version.",
+            }
         return {
             "submission_id": sid,
-            "total_score": None,
-            "assessment_status": "draft_pending_pipeline",
+            "total_score": float(score),
+            "score": float(score),
+            "assessment_status": "complete",
             "draft": True,
             "publication_blocked": True,
-            "note": "Invoke existing /api/grade per submission under the pinned policy version.",
+            "instructor_override": True,
+            "not_evidence_derived": True,
         }
 
     resp = handle_turn(
@@ -140,7 +156,7 @@ def confirm_copilot_proposal(proposal_id: str):
         lms_host=trusted_lms_host(),
         policy_lookup=_policy_lookup,
         policy_save=_policy_save,
-        grade_one=grade_one if action == "run_regrade" else None,
+        grade_one=grade_one,
     )
     code = 200
     if resp.status_announcement in {

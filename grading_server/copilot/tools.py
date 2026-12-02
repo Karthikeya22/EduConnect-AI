@@ -295,8 +295,10 @@ def confirm_proposal(
                     }
                 )
             inst = store.save_instruction(draft)
-        # Score overrides: one Yes both saves and refreshes that student's draft.
-        job = _queue_regrade() if p.kind == "instructor_override" and p.scores_change else None
+        job = None
+        override_payload = (p.instruction_draft.payload if p.instruction_draft else {}) or {}
+        if p.kind == "instructor_override" and override_payload.get("resulting_score") is not None:
+            job = _queue_regrade()
         store.mark_proposal(
             proposal_id,
             status="executed",

@@ -2805,6 +2805,20 @@ export default function GradingHub({ onBack, onNavigateTo, currentPath, onLogout
         submissionId={selectedStudent}
         studentId={selectedStudent}
         knownSubmissionIds={studentsData.map((s) => String(s.id))}
+        onDraftScore={(studentId, score) => {
+          setStudentsData((prev) =>
+            prev.map((s) =>
+              String(s.id) === String(studentId)
+                ? { ...s, status: 'Graded', gradeText: `${score} pts`, rawScore: score }
+                : s,
+            ),
+          );
+          setAiGradingData((prev) => {
+            const current = prev[studentId];
+            if (!current) return prev;
+            return { ...prev, [studentId]: { ...current, total: score, assessment_status: 'complete' } };
+          });
+        }}
         context={{
           assignment: currentAuthItem?.name || currentAuthItem?.title || null,
           points_possible: currentAuthItem?.points_possible ?? null,

@@ -58,6 +58,8 @@ type Props = {
   knownSubmissionIds?: string[];
   /** Roster grades + selected AI result so the assistant can answer grounded questions. */
   context?: Record<string, unknown>;
+  /** Called when Yes applies an instructor score, so the roster grade updates. */
+  onDraftScore?: (submissionId: string, score: number) => void;
 };
 
 export function AskEduConnectPanel({
@@ -69,6 +71,7 @@ export function AskEduConnectPanel({
   studentId,
   knownSubmissionIds = [],
   context,
+  onDraftScore,
 }: Props) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -220,7 +223,14 @@ export function AskEduConnectPanel({
       ]);
       if (body.proposal) setProposal(body.proposal);
       if (body.instructions) setInstructions(body.instructions);
-      if (body.job) setJobStatus(`${body.job.job_id}: ${body.job.status}`);
+      const results = (body.job?.results || {}) as Record<string, { total_score?: number }>;
+      const applied = Object.entries(results).find(([, row]) => typeof row?.total_score === 'number');
+      if (applied) {
+        onDraftScore?.(applied[0], applied[1].total_score as number);
+        setJobStatus(`Draft score is now ${applied[1].total_score}`);
+      } else if (body.job) {
+        setJobStatus(`${body.job.job_id}: ${body.job.status}`);
+      }
       setStatus(body.status_announcement || `Confirmation ${action}`);
     } finally {
       setBusy(false);
@@ -390,6 +400,7 @@ export function AskEduConnectPanel({
                   Something else already covers this — resolve that first.
                 </p>
               )}
+              {!['executed', 'confirmed', 'rejected', 'expired', 'stale'].includes(proposal.status) && (
               <div className="flex flex-wrap gap-2 pt-1">
                 {proposal.kind === 'preview_regrade' ? (
                   <button
@@ -431,12 +442,13 @@ export function AskEduConnectPanel({
                   No, cancel
                 </button>
               </div>
+              )}
             </div>
           )}
 
           {jobStatus && (
             <div className="text-xs font-bold text-[var(--color-info)]" data-testid="copilot-job-status">
-              Updating draft grades… {jobStatus}
+              {jobStatus}
             </div>
           )}
         </div>

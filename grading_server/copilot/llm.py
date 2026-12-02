@@ -135,6 +135,13 @@ def route(
         ), None
 
     notes = ["llm_routed"]
+    if intent == "instructor_score_override" and not re.search(r"\d", text):
+        who = mentioned or "this student"
+        return ParsedIntent(
+            intent="clarify",
+            needs_clarification=True,
+            clarification=f"What score should {who} get? Include the number, for example \"set the score to 95\".",
+        ), None
     if intent == "instructor_score_override" and bonus:
         notes.append(f"bonus_points:{bonus.group(1)}")
     return ParsedIntent(

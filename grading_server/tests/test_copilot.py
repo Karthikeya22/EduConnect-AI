@@ -131,6 +131,21 @@ def test_llm_answers_grade_question_from_context_without_proposal():
     assert "98" not in (resp.spoken_summary or "")
 
 
+def test_score_words_without_a_number_do_not_propose():
+    chat = _fake_llm(
+        {"intent": "instructor_score_override", "mentioned_student": "Karen Boston", "reply": ""}
+    )
+    resp, _ = turn(
+        "No only for Karen Boston",
+        llm_route=chat,
+        submission_id="s1",
+        context={"selected_student": {"name": "Karen Boston"}},
+    )
+    assert resp.proposal is None
+    assert resp.intent == "clarify"
+    assert "score" in resp.assistant_text.lower()
+
+
 def test_llm_override_for_unselected_student_asks_instead_of_proposing():
     chat = _fake_llm({"intent": "instructor_score_override", "mentioned_student": "Sarah", "reply": ""})
     resp, _ = turn(
@@ -145,11 +160,16 @@ def test_llm_override_for_unselected_student_asks_instead_of_proposing():
 
 
 def test_award_extra_credits_is_plain_score_change():
-    resp, _ = turn("award 3 extra credits", submission_id="s1", scope_kind="submission")
+    resp, _ = turn(
+        "award 3 extra credits",
+        submission_id="s1",
+        scope_kind="submission",
+        context={"selected_student": {"ai_grade": {"total": 9}}},
+    )
     assert resp.intent == "instructor_score_override"
     assert resp.proposal is not None
     assert resp.proposal.kind == "instructor_override"
-    assert "3" in resp.proposal.summary
+    assert "12" in resp.proposal.summary
     assert "budgeted" not in resp.assistant_text.lower()
     assert "frozen" not in resp.assistant_text.lower()
 
@@ -160,7 +180,7 @@ def test_llm_regrade_plus_bonus_routes_to_override():
         "regrade Karen Boston but award 3 extra credits",
         llm_route=chat,
         submission_id="s1",
-        context={"selected_student": {"name": "Karen Boston"}},
+        context={"selected_student": {"name": "Karen Boston", "ai_grade": {"total": 90}}},
     )
     assert resp.intent == "instructor_score_override"
     assert resp.proposal is not None
@@ -504,6 +524,54 @@ def test_tts_default_strips_grades():
     tts.speak(SpeakRequest(text="Alex scored 95/100 on the essay", allow_names=False, allow_grades=False))
     assert "95" not in tts.spoken[0]
     assert "[score]" in sanitize_spoken_summary("score 12/20") or "hidden" in sanitize_spoken_summary("scored 12")
+
+
+def test_yes_on_a_score_change_finishes_with_the_new_score():
+    """The panel's Yes button posts save_instruction. That must apply the score, not leave a job queued."""
+    client = app_mod.app.test_client()
+    payload = {
+        "text": "award 3 extra credits",
+        "course_id": "2058858",
+        "assignment_id": "18597059",
+        "submission_id": "3948273",
+        "scope_kind": "submission",
+        "known_submission_ids": ["3948273"],
+        "context": {
+            "selected_student": {
+                "name": "Karen Boston",
+                "grade": "9.25 pts",
+                "ai_grade": {"total": 9.25, "total_max": 9},
+            }
+        },
+    }
+    with patch.object(authz, "_authorize", return_value=object()):
+        opened = client.post("/api/copilot/turn", json=payload)
+        assert opened.status_code == 200
+        body = opened.get_json()
+        proposal = body["proposal"]
+        assert proposal["kind"] == "instructor_override"
+        confirmed = client.post(
+            f"/api/copilot/proposals/{proposal['proposal_id']}/confirm",
+            json={
+                "action": "save_instruction",
+                "proposal_hash": proposal["proposal_hash"],
+                "conversation_id": body["conversation_id"],
+                "course_id": "2058858",
+                "assignment_id": "18597059",
+                "submission_id": "3948273",
+                "scope_kind": "submission",
+                "known_submission_ids": ["3948273"],
+            },
+        )
+    assert confirmed.status_code == 200
+    done = confirmed.get_json()
+    job = done["job"]
+    assert job is not None
+    assert job["status"] == "succeeded"
+    assert job["results"]["3948273"]["total_score"] == 12.25
+    assert job["results"]["3948273"]["publication_blocked"] is True
+    assert "12.25" in done["assistant_text"]
+    assert "queued" not in done["assistant_text"].lower()
 
 
 def test_demo_http_endpoint(monkeypatch):
