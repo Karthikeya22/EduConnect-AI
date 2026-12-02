@@ -12,6 +12,8 @@ from grading_server.copilot.engine import handle_turn
 from grading_server.copilot.tools import ToolError, revoke_instruction_tool
 from grading_server.copilot.types import TurnRequest
 from grading_server.utils.authz import require_access, trusted_lms_host
+from grading_server.utils.byok import resolve_llm_credentials
+from grading_server.utils.llm_client import chat_json
 
 copilot_bp = Blueprint("copilot", __name__, url_prefix="/api/copilot")
 
@@ -77,6 +79,12 @@ def copilot_turn():
         # Presence is fine for explain context, but strip command-like lines.
         pass
 
+    llm_route = None
+    provider, api_key = resolve_llm_credentials(request)
+    if provider and api_key:
+        def llm_route(prompt: str) -> dict:
+            return chat_json(prompt, provider=provider, api_key=api_key, temperature=0.2, max_tokens=4096)
+
     resp = handle_turn(
         req,
         actor_id=_actor(),
@@ -85,6 +93,7 @@ def copilot_turn():
         policy_save=_policy_save,
         grade_one=None,  # wired on confirm via /proposals/.../confirm with job runner
         load_original=None,
+        llm_route=llm_route,
     )
     return jsonify(resp.model_dump()), 200
 

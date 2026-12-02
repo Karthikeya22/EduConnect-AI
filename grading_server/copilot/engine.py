@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any, Callable
 
+from grading_server.copilot import llm as copilot_llm
 from grading_server.copilot import store
 from grading_server.copilot.intents import apply_clarification_reply, parse_teacher_text
 from grading_server.copilot.tools import (
@@ -74,6 +75,7 @@ def handle_turn(
     grade_one: Callable[[str], dict[str, Any]] | None = None,
     load_original: Callable[[str], dict[str, Any] | None] | None = None,
     explain_grade: Callable[[AuthorizedScope], str] | None = None,
+    llm_route: Callable[[str], dict] | None = None,
 ) -> TurnResponse:
     # Partial voice transcripts never execute actions.
     if req.is_partial_transcript or req.source == "voice_partial":
@@ -134,6 +136,7 @@ def handle_turn(
             load_original=load_original,
         )
 
+    history = list(conv.messages)
     conv.messages.append(_msg("teacher", req.text, source=req.source))  # type: ignore[arg-type]
 
     if conv.waiting_for:
@@ -159,6 +162,43 @@ def handle_turn(
                 course_id=req.course_id, assignment_id=req.assignment_id
             ),
         )
+
+    if "unrecognized" in parsed.notes or parsed.intent == "explain_grade":
+        if llm_route is None:
+            if "unrecognized" in parsed.notes:
+                parsed.clarification = (parsed.clarification or "") + (
+                    " For free-form questions, save an LLM key under Course Selection → Verify & Save Keys."
+                )
+        else:
+            try:
+                routed, answer = copilot_llm.route(
+                    llm_route,
+                    req.text,
+                    history=history,
+                    context=req.context,
+                    scope_kind=req.scope_kind,
+                    has_submission=bool(req.submission_id),
+                )
+            except Exception as e:
+                print(f"[COPILOT] LLM routing failed, using rules: {e}", flush=True)
+                err = str(e)
+                if any(s in err for s in ("API key not valid", "API_KEY_INVALID", "401", "403")):
+                    reason = "your saved LLM key was rejected. Update it under Course Selection → Verify & Save Keys"
+                else:
+                    reason = err[:120]
+                parsed.clarification = (parsed.clarification or "") + f" (AI assistant unavailable: {reason}.)"
+            else:
+                if answer is not None:
+                    conv.messages.append(_msg("assistant", answer))
+                    store.save_conversation(conv)
+                    return TurnResponse(
+                        conversation_id=cid,
+                        assistant_text=answer,
+                        intent="explain_grade",
+                        spoken_summary="Answer ready.",
+                        status_announcement="Assistant answered.",
+                    )
+                parsed = routed
 
     if parsed.needs_clarification and parsed.clarification:
         if parsed.notes and "ambiguous_leniency" in parsed.notes:
@@ -369,11 +409,14 @@ def handle_turn(
             "interpretation": "liberal_but_explicit" if intent == "criterion_interpretation" else "policy_edit",
         }
         if intent == "instructor_score_override":
+            bonus = next((n.split(":", 1)[1] for n in parsed.notes if n.startswith("bonus_points:")), None)
             payload = {
                 "override": True,
                 "not_evidence_derived": True,
                 "note": "Explicit instructor override — not an AI/evidence grade.",
             }
+            if bonus:
+                payload["bonus_points"] = bonus
         if intent == "submission_exception":
             payload["rationale_required"] = True
             payload["do_not_generalize"] = True
@@ -411,12 +454,32 @@ def handle_turn(
         targets = req.known_submission_ids
         if scope_kind == "submission":
             targets = [req.submission_id] if req.submission_id else []
+        if intent == "instructor_score_override":
+            bonus = payload.get("bonus_points")
+            who = "this student"
+            summary = f"Add {bonus} points for {who}." if bonus else f"Change the score for {who}."
+            text = (
+                f"Got it — {summary.rstrip('.')} on the draft grade. "
+                "Tap Yes to apply. Nothing is sent to Canvas until you publish."
+            )
+            kind = "instructor_override"
+        elif intent == "submission_exception":
+            summary = "Apply a one-time exception for this student only."
+            text = "Ready to apply an exception for this student only. Tap Yes to save it."
+            kind = "save_instruction"
+        else:
+            summary = f"Update how {criterion_id} is graded for this assignment."
+            text = (
+                f"Ready to update grading for {criterion_id}. "
+                "Tap Yes to save. Grades update only after you also confirm a grade refresh."
+            )
+            kind = "save_instruction"
         proposal = create_proposal(
-            kind="save_instruction",
+            kind=kind,  # type: ignore[arg-type]
             scope=scope,
             scope_kind=scope_kind,  # type: ignore[arg-type]
             created_by=actor_id,
-            summary=f"Propose {intent} for {criterion_id} ({scope_kind}).",
+            summary=summary,
             persistence="until_revoked",
             instruction_draft=draft,
             previous_policy=policy,
@@ -429,15 +492,8 @@ def handle_turn(
             conflict_ids=[c.instruction_id for c in conflicts],
             estimated_work={"submissions": len(targets)} if targets else None,
         )
-        text = (
-            f"Proposed {intent.replace('_', ' ')} at {scope_kind} scope. "
-            "Saving the instruction and running a draft regrade are separate confirmations. "
-            "Canvas publication remains blocked. "
-        )
-        if scope_kind == "assignment":
-            text += f"Target manifest freezes {len(targets)} submission(s) at confirmation. "
         if conflicts:
-            text += "Conflicting instructions must be resolved first."
+            text += " Fix the conflicting instruction first."
         conv.messages.append(_msg("assistant", text))
         conv.pending_proposal_id = proposal.proposal_id
         store.save_conversation(conv)
@@ -446,8 +502,8 @@ def handle_turn(
             assistant_text=text,
             intent=intent,
             proposal=proposal,
-            spoken_summary="Policy proposal ready for confirmation.",
-            status_announcement="Proposal awaiting confirmation.",
+            spoken_summary="Ready for your OK.",
+            status_announcement="Waiting for your confirmation.",
             instructions=store.list_active_instructions(
                 course_id=req.course_id, assignment_id=req.assignment_id
             ),
@@ -455,21 +511,22 @@ def handle_turn(
 
     if intent == "preview_regrade":
         # Previews that need model calls are budgeted and explicit.
+        n = len(req.known_submission_ids)
         proposal = create_proposal(
             kind="preview_regrade",
             scope=scope,
             scope_kind=scope_kind,  # type: ignore[arg-type]
             created_by=actor_id,
-            summary="Budgeted draft regrade preview (no Canvas publish).",
+            summary=f"Refresh draft grades for {n} student{'s' if n != 1 else ''} (not sent to Canvas).",
             previous_policy=policy,
             known_submission_ids=req.known_submission_ids,
             scores_change=True,
             budgeted_preview=True,
-            estimated_work={"submissions": len(req.known_submission_ids), "budget": "explicit"},
+            estimated_work={"submissions": n, "budget": "explicit"},
         )
         text = (
-            "Preview regrade is a budgeted operation and will not run automatically. "
-            "Confirm to start draft regrades for the frozen target list only."
+            f"I can refresh draft grades for {n} student{'s' if n != 1 else ''}. "
+            "Tap Yes to start. Nothing goes to Canvas until you publish."
         )
         conv.messages.append(_msg("assistant", text))
         conv.pending_proposal_id = proposal.proposal_id
@@ -479,8 +536,8 @@ def handle_turn(
             assistant_text=text,
             intent=intent,
             proposal=proposal,
-            spoken_summary="Regrade preview proposal ready.",
-            status_announcement="Budgeted preview awaiting confirmation.",
+            spoken_summary="Ready to refresh grades.",
+            status_announcement="Waiting for your confirmation.",
         )
 
     if intent == "save_preference":

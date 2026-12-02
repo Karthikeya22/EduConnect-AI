@@ -1,5 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
-import { gradingApiBase } from '../../lib/llmProviders';
+import { gradingApiBase, llmAuthHeaders } from '../../lib/llmProviders';
 import { activeCourseId, authErrorMessage, gradingAuthHeaders } from '../../lib/gradingApi';
 import { EduConnectMascot } from './Mascot';
 import { createBrowserSTT, createBrowserTTS, type SpeechToText, type TextToSpeech } from './voice';
@@ -11,6 +11,7 @@ type Msg = { id: string; role: 'teacher' | 'assistant'; text: string };
 type Proposal = {
   proposal_id: string;
   proposal_hash: string;
+  kind?: string;
   summary: string;
   status: string;
   scores_change: boolean;
@@ -22,6 +23,21 @@ type Proposal = {
   requires_second_confirm_for_regrade?: boolean;
   target_manifest?: { submission_ids: string[]; frozen?: boolean };
 };
+
+function scopeLabel(kind: string) {
+  if (kind === 'submission') return 'this student';
+  if (kind === 'assignment') return 'this assignment';
+  if (kind === 'course') return 'this course';
+  return kind;
+}
+
+function statusLabel(status: string) {
+  if (status === 'pending_confirmation') return 'Needs your OK';
+  if (status === 'conflict') return 'Conflict — fix first';
+  if (status === 'confirmed' || status === 'executed') return 'Done';
+  if (status === 'rejected') return 'Cancelled';
+  return status.replace(/_/g, ' ');
+}
 
 type Instruction = {
   instruction_id: string;
@@ -40,6 +56,8 @@ type Props = {
   submissionId?: string | null;
   studentId?: string | null;
   knownSubmissionIds?: string[];
+  /** Roster grades + selected AI result so the assistant can answer grounded questions. */
+  context?: Record<string, unknown>;
 };
 
 export function AskEduConnectPanel({
@@ -50,6 +68,7 @@ export function AskEduConnectPanel({
   submissionId,
   studentId,
   knownSubmissionIds = [],
+  context,
 }: Props) {
   const titleId = useId();
   const panelRef = useRef<HTMLDivElement>(null);
@@ -129,7 +148,7 @@ export function AskEduConnectPanel({
     try {
       const res = await fetch(`${gradingApiBase()}/api/copilot/turn`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', ...(await gradingAuthHeaders()) },
+        headers: { 'Content-Type': 'application/json', ...llmAuthHeaders(), ...(await gradingAuthHeaders()) },
         body: JSON.stringify({
           conversation_id: conversationId,
           text,
@@ -139,6 +158,7 @@ export function AskEduConnectPanel({
           student_id: studentId || undefined,
           scope_kind: scopeKind,
           known_submission_ids: knownSubmissionIds,
+          context,
           source,
           is_partial_transcript: false,
         }),
@@ -163,6 +183,10 @@ export function AskEduConnectPanel({
       if (!ttsMuted && body.spoken_summary && ttsRef.current?.available()) {
         ttsRef.current.speak(body.spoken_summary, { allowNames: false, allowGrades: false });
       }
+    } catch (e) {
+      const err = `Could not reach the grading server: ${e instanceof Error ? e.message : String(e)}`;
+      setMessages((m) => [...m, { id: `a-${Date.now()}`, role: 'assistant', text: err }]);
+      setStatus(err);
     } finally {
       setBusy(false);
     }
@@ -334,7 +358,7 @@ export function AskEduConnectPanel({
           {messages.map((m) => (
             <div
               key={m.id}
-              className={`text-sm rounded-xl px-3 py-2 max-w-[95%] ${
+              className={`text-sm whitespace-pre-wrap rounded-xl px-3 py-2 max-w-[95%] ${
                 m.role === 'teacher'
                   ? 'ml-auto bg-[var(--brand-primary)]/10 border border-[var(--brand-primary)]/20'
                   : 'mr-auto bg-[var(--bg-nested)] border border-[var(--border-primary)]'
@@ -343,6 +367,7 @@ export function AskEduConnectPanel({
               {m.text}
             </div>
           ))}
+          {busy && <p className="text-xs text-[var(--text-muted)] motion-safe:animate-pulse">Thinking…</p>}
 
           {proposal && (
             <div
@@ -350,45 +375,60 @@ export function AskEduConnectPanel({
               data-testid="copilot-proposal-card"
             >
               <div className="text-[10px] font-black uppercase tracking-widest text-[var(--text-muted)]">
-                Proposal · {proposal.status}
+                {statusLabel(proposal.status)}
               </div>
               <p className="text-sm font-bold">{proposal.summary}</p>
               <p className="text-xs text-[var(--text-secondary)]">
-                Scope: {proposal.scope_kind}
-                {proposal.feedback_only ? ' · feedback only (scores unchanged)' : ''}
-                {proposal.scores_change ? ' · scores may change after a separate regrade confirm' : ''}
+                Applies to {scopeLabel(proposal.scope_kind)}
+                {proposal.feedback_only ? ' · comments only, scores stay the same' : ''}
+                {proposal.scores_change && !proposal.feedback_only
+                  ? ' · draft scores only until you publish to Canvas'
+                  : ''}
               </p>
               {!!proposal.conflict_instruction_ids?.length && (
                 <p className="text-xs text-[var(--color-warning)] font-bold">
-                  Conflicts must be resolved before confirmation.
+                  Something else already covers this — resolve that first.
                 </p>
               )}
               <div className="flex flex-wrap gap-2 pt-1">
-                <button
-                  type="button"
-                  disabled={busy || proposal.status === 'conflict'}
-                  onClick={() => confirm('save_instruction')}
-                  className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[var(--brand-primary)] text-white disabled:opacity-50"
-                >
-                  Confirm save
-                </button>
-                {proposal.scores_change && (
+                {proposal.kind === 'preview_regrade' ? (
                   <button
                     type="button"
-                    disabled={busy}
+                    disabled={busy || proposal.status === 'conflict'}
                     onClick={() => confirm('run_regrade')}
-                    className="px-3 py-1.5 text-xs font-bold rounded-lg border-2 border-[var(--border-strong)] disabled:opacity-50"
+                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[var(--brand-primary)] text-white disabled:opacity-50"
                   >
-                    Confirm draft regrade
+                    Yes, update grades
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={busy || proposal.status === 'conflict'}
+                    onClick={() => confirm('save_instruction')}
+                    className="px-3 py-1.5 text-xs font-bold rounded-lg bg-[var(--brand-primary)] text-white disabled:opacity-50"
+                  >
+                    {proposal.kind === 'instructor_override' ? 'Yes, change score' : 'Yes, save'}
                   </button>
                 )}
+                {proposal.scores_change &&
+                  proposal.kind !== 'preview_regrade' &&
+                  proposal.kind !== 'instructor_override' && (
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => confirm('run_regrade')}
+                      className="px-3 py-1.5 text-xs font-bold rounded-lg border-2 border-[var(--border-strong)] disabled:opacity-50"
+                    >
+                      Also refresh grades
+                    </button>
+                  )}
                 <button
                   type="button"
                   disabled={busy}
                   onClick={() => confirm('reject')}
                   className="px-3 py-1.5 text-xs font-bold rounded-lg text-[var(--color-danger)]"
                 >
-                  Reject
+                  No, cancel
                 </button>
               </div>
             </div>
@@ -396,7 +436,7 @@ export function AskEduConnectPanel({
 
           {jobStatus && (
             <div className="text-xs font-bold text-[var(--color-info)]" data-testid="copilot-job-status">
-              Regrade job: {jobStatus} (drafts only · Canvas publish blocked)
+              Updating draft grades… {jobStatus}
             </div>
           )}
         </div>

@@ -169,6 +169,8 @@ class TurnRequest(BaseModel):
     is_partial_transcript: bool = False
     source: Literal["text", "voice_final", "voice_partial", "demo"] = "text"
     known_submission_ids: list[str] = Field(default_factory=list)
+    # Hub-visible grading data (roster grades, selected AI result) for grounded answers. Untrusted.
+    context: Optional[dict[str, Any]] = None
     confirm_proposal_id: Optional[str] = None
     confirm_proposal_hash: Optional[str] = None
     confirm_action: Optional[Literal["save_instruction", "run_regrade", "reject"]] = None

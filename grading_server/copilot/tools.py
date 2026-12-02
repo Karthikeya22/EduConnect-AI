@@ -243,6 +243,27 @@ def confirm_proposal(
     if frozen.submission_ids != p.target_manifest.submission_ids:
         raise ToolError("MANIFEST_TAMPER", "Target manifest cannot expand after creation.")
 
+    def _queue_regrade() -> RegradeJob:
+        if not frozen.submission_ids:
+            raise ToolError("EMPTY_MANIFEST", "No frozen submission targets.")
+        idem = f"{proposal_id}:{proposal_hash}:regrade"
+        existing = store.get_job_by_idempotency(idem)
+        if existing:
+            return existing
+        job = RegradeJob(
+            job_id=store.new_id("job"),
+            proposal_id=proposal_id,
+            proposal_hash=proposal_hash,
+            status="queued",
+            target_manifest=frozen,
+            policy_id=p.previous_policy_id,
+            policy_version=p.previous_policy_version,
+            created_at=store.utc_now(),
+            idempotency_key=idem,
+        )
+        store.save_job(job)
+        return job
+
     if action == "save_instruction":
         if p.kind not in ("save_instruction", "save_and_regrade", "instructor_override", "revoke_instruction"):
             raise ToolError("WRONG_ACTION", "This proposal is not a save-instruction proposal.")
@@ -274,41 +295,26 @@ def confirm_proposal(
                     }
                 )
             inst = store.save_instruction(draft)
+        # Score overrides: one Yes both saves and refreshes that student's draft.
+        job = _queue_regrade() if p.kind == "instructor_override" and p.scores_change else None
         store.mark_proposal(
             proposal_id,
-            status="executed" if action == "save_instruction" else "confirmed",
+            status="executed",
             confirmed_at=store.utc_now(),
             confirmed_by=actor,
             target_manifest=frozen,
         )
-        return {"proposal": store.get_proposal(proposal_id), "instruction": inst, "job": None}
+        return {"proposal": store.get_proposal(proposal_id), "instruction": inst, "job": job}
 
     if action == "run_regrade":
-        if p.kind not in ("run_regrade", "save_and_regrade", "preview_regrade"):
+        if p.kind not in ("run_regrade", "save_and_regrade", "preview_regrade", "instructor_override"):
             # Allow regrade after a prior save that set requires_second_confirm
             if not (p.status == "confirmed" or p.requires_second_confirm_for_regrade):
                 if p.kind == "save_instruction" and p.scores_change:
                     pass
                 else:
                     raise ToolError("WRONG_ACTION", "This proposal does not authorize regrading.")
-        if not frozen.submission_ids:
-            raise ToolError("EMPTY_MANIFEST", "No frozen submission targets.")
-        idem = f"{proposal_id}:{proposal_hash}:regrade"
-        existing = store.get_job_by_idempotency(idem)
-        if existing:
-            return {"proposal": p, "instruction": None, "job": existing}
-        job = RegradeJob(
-            job_id=store.new_id("job"),
-            proposal_id=proposal_id,
-            proposal_hash=proposal_hash,
-            status="queued",
-            target_manifest=frozen,
-            policy_id=p.previous_policy_id,
-            policy_version=p.previous_policy_version,
-            created_at=store.utc_now(),
-            idempotency_key=idem,
-        )
-        store.save_job(job)
+        job = _queue_regrade()
         store.mark_proposal(
             proposal_id,
             status="confirmed",

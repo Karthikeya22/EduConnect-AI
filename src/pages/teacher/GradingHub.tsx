@@ -2805,6 +2805,37 @@ export default function GradingHub({ onBack, onNavigateTo, currentPath, onLogout
         submissionId={selectedStudent}
         studentId={selectedStudent}
         knownSubmissionIds={studentsData.map((s) => String(s.id))}
+        context={{
+          assignment: currentAuthItem?.name || currentAuthItem?.title || null,
+          points_possible: currentAuthItem?.points_possible ?? null,
+          roster: studentsData.slice(0, 80).map((s) => ({ name: s.name, status: s.status, grade: s.gradeText })),
+          selected_student: (() => {
+            const s = studentsData.find((st) => st.id === selectedStudent);
+            if (!s) return null;
+            const ai = aiGradingData[s.id];
+            return {
+              name: s.name,
+              status: s.status,
+              grade: s.gradeText,
+              ai_grade: ai
+                ? {
+                    total: ai.total,
+                    total_max: ai.total_max,
+                    assessment_status: ai.assessment_status,
+                    misconception_hint: ai.misconception_hint,
+                    criteria: (ai.criteria_verdicts || []).map((c) => ({
+                      criterion: c.criterion_name,
+                      score: c.score,
+                      max_score: c.max_score,
+                      status: c.status,
+                      justification: c.justification,
+                      points_withheld_because: c.points_withheld_because,
+                    })),
+                  }
+                : null,
+            };
+          })(),
+        }}
       />
     </>
   );

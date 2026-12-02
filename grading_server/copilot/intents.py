@@ -31,7 +31,15 @@ _EXPLAIN = re.compile(r"\b(explain|why)\b.*\b(grade|score|criterion|points)\b", 
 _EXCEPTION = re.compile(
     r"\b(exception|excuse|allow\s+late|this\s+student\s+only|only\s+this\s+submission)\b", re.I
 )
-_OVERRIDE = re.compile(r"\b(override|set\s+score\s+to|give\s+(them|him|her|this\s+student)\s+\d+)\b", re.I)
+_BONUS = re.compile(
+    r"\b(?:award|add|give)\s+(\d+(?:\.\d+)?)\s+(?:extra\s+)?(?:credits?|marks?|points?)\b",
+    re.I,
+)
+_OVERRIDE = re.compile(
+    r"\b(override|set\s+score\s+to|give\s+(them|him|her|this\s+student)\s+\d+|"
+    r"(?:award|add|give)\s+\d+(?:\.\d+)?\s+(?:extra\s+)?(?:credits?|marks?|points?))\b",
+    re.I,
+)
 _POLICY = re.compile(
     r"\b(change\s+(the\s+)?(rubric|policy|scoring|weights?)|reinterpret|interpretation|"
     r"criterion\s+\w+\s+should)\b",
@@ -131,7 +139,11 @@ def parse_teacher_text(text: str, *, scope_kind: ScopeKind, has_submission: bool
             notes=["ambiguous_leniency"],
         )
 
-    if _OVERRIDE.search(raw):
+    if _OVERRIDE.search(raw) or _BONUS.search(raw):
+        bonus = _BONUS.search(raw)
+        notes = ["explicit_override_not_evidence"]
+        if bonus:
+            notes.append(f"bonus_points:{bonus.group(1)}")
         return ParsedIntent(
             intent="instructor_score_override",
             scores_change=True,
@@ -140,9 +152,9 @@ def parse_teacher_text(text: str, *, scope_kind: ScopeKind, has_submission: bool
             clarification=(
                 None
                 if has_submission
-                else "Score overrides are submission-specific. Select a submission and provide the exact score plus rationale."
+                else "Open that student's submission first, then ask again to change their score."
             ),
-            notes=["explicit_override_not_evidence"],
+            notes=notes,
         )
 
     if _EXCEPTION.search(raw):
@@ -223,6 +235,7 @@ def parse_teacher_text(text: str, *, scope_kind: ScopeKind, has_submission: bool
             "scoring-policy edits, submission exceptions, or inspect/revoke remembered instructions. "
             "What should we do?"
         ),
+        notes=["unrecognized"],
     )
 
 
