@@ -1,4 +1,9 @@
 import { createClient } from '@supabase/supabase-js';
+import {
+  DEMO_COURSE, DEMO_COURSE_FILES, DEMO_DISCUSSIONS, DEMO_MODULES, DEMO_SUBMISSIONS, DEMO_TABLES,
+  demoAnalyticsSummaries, demoAssignmentsForApi, demoDashboardStats, demoDiscussionEntries,
+  demoPageViews, demoStudentCourseActivity,
+} from './demoCourse';
 
 const supabaseUrl = import.meta.env.VITE_SUPABASE_URL;
 const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY;
@@ -13,60 +18,24 @@ const realSupabase = createClient(supabaseUrl, supabaseAnonKey, {
   }
 });
 
-// Default Mock Data for local offline fallback
-const DEFAULT_STUDENTS = [
-  { id: 'stu-1', student_name: 'Alexander Martinez', email: 'a.martinez@usf.edu' },
-  { id: 'stu-2', student_name: 'Sarah Chen', email: 's.chen@usf.edu' },
-  { id: 'stu-3', student_name: 'Marcus Thompson', email: 'm.thompson@usf.edu' },
-  { id: 'stu-4', student_name: 'Elena Rostova', email: 'e.rostova@usf.edu' },
-  { id: 'stu-5', student_name: 'David Kim', email: 'd.kim@usf.edu' },
-  { id: 'stu-6', student_name: 'Emily Watson', email: 'e.watson@usf.edu' }
-];
+// Demo mode serves only the synthetic course in demoCourse.ts (no live Canvas or platform tables).
+export const isDemoMode = () => localStorage.getItem('demo_mode') === '1';
 
-const DEFAULT_MATERIALS = [
-  { id: 'mat-1', course_id: 'BIG_DATA_2026', title: 'Syllabus & Course Objectives', topic: 'Module 1: Foundations', file_type: 'pdf', file_size: '850 KB', url: '#' },
-  { id: 'mat-2', course_id: 'BIG_DATA_2026', title: 'Introduction to Hadoop Distributed File System (HDFS)', topic: 'Module 1: Foundations', file_type: 'pdf', file_size: '2.1 MB', url: '#' },
-  { id: 'mat-3', course_id: 'BIG_DATA_2026', title: 'MapReduce Paradigm & Shuffle Phase Mechanics', topic: 'Module 2: MapReduce', file_type: 'pdf', file_size: '3.4 MB', url: '#' },
-  { id: 'mat-4', course_id: 'BIG_DATA_2026', title: 'Writing Combiners and Partitioners in Java', topic: 'Module 2: MapReduce', file_type: 'pdf', file_size: '1.2 MB', url: '#' },
-  { id: 'mat-5', course_id: 'BIG_DATA_2026', title: 'Apache Spark Architecture & RDD Lineage Graph', topic: 'Module 3: Spark Core', file_type: 'pdf', file_size: '4.2 MB', url: '#' },
-  { id: 'mat-6', course_id: 'BIG_DATA_2026', title: 'D3.js Selection, Binding, and Transition Engine', topic: 'Module 4: D3.js Visualization', file_type: 'pdf', file_size: '2.8 MB', url: '#' }
-];
+export function enterDemoMode() {
+  localStorage.setItem('demo_mode', '1');
+  localStorage.removeItem('custom_canvas_token');
+  Object.keys(localStorage).filter((k) => k.startsWith('mock_db_')).forEach((k) => localStorage.removeItem(k));
+  localStorage.setItem('active_canvas_course', JSON.stringify(DEMO_COURSE));
+}
 
-const DEFAULT_ASSIGNMENTS = [
-  { id: 'assign-1', course_id: 'BIG_DATA_2026', assignment_name: 'Lab 1: HDFS Directory Setup', title: 'Lab 1: HDFS Directory Setup', assignment_type: 'assignment', due_date: new Date(Date.now() - 5*24*60*60*1000).toISOString(), max_score: 100 },
-  { id: 'assign-2', course_id: 'BIG_DATA_2026', assignment_name: 'Lab 2: MapReduce WordCount with Custom Combiner', title: 'Lab 2: MapReduce WordCount with Custom Combiner', assignment_type: 'assignment', due_date: new Date(Date.now() + 2*24*60*60*1000).toISOString(), max_score: 100 },
-  { id: 'assign-3', course_id: 'BIG_DATA_2026', assignment_name: 'Lab 3: Spark Core Join and Data Ingestion', title: 'Lab 3: Spark Core Join and Data Ingestion', assignment_type: 'assignment', due_date: new Date(Date.now() + 9*24*60*60*1000).toISOString(), max_score: 100 },
-  { id: 'assign-4', course_id: 'BIG_DATA_2026', assignment_name: 'Discussion 1: HDFS vs. Local Filesystem Scaling', title: 'Discussion 1: HDFS vs. Local Filesystem Scaling', assignment_type: 'discussion', due_date: new Date(Date.now() - 2*24*60*60*1000).toISOString(), max_score: 20 },
-  { id: 'assign-5', course_id: 'BIG_DATA_2026', assignment_name: 'Discussion 2: Spark Lazy Evaluation Benefits', title: 'Discussion 2: Spark Lazy Evaluation Benefits', assignment_type: 'discussion', due_date: new Date(Date.now() + 4*24*60*60*1000).toISOString(), max_score: 20 }
-];
+export function exitDemoMode() {
+  localStorage.removeItem('demo_mode');
+  localStorage.removeItem('active_canvas_course');
+}
 
-const DEFAULT_ASSIGNMENT_LOGS = [
-  { id: 'log-1', course_id: 'BIG_DATA_2026', student_id: 'stu-1', assignment_id: 'assign-1', interaction_type: 'submission', grade: 95, timestamp: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-  { id: 'log-2', course_id: 'BIG_DATA_2026', student_id: 'stu-1', assignment_id: 'assign-4', interaction_type: 'submission', grade: 18, timestamp: new Date(Date.now() - 3*24*60*60*1000).toISOString() },
-  { id: 'log-3', course_id: 'BIG_DATA_2026', student_id: 'stu-1', assignment_id: 'assign-2', interaction_type: 'submission', grade: 92, timestamp: new Date(Date.now() - 1*24*60*60*1000).toISOString() },
-  { id: 'log-4', course_id: 'BIG_DATA_2026', student_id: 'stu-2', assignment_id: 'assign-1', interaction_type: 'submission', grade: 98, timestamp: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-  { id: 'log-5', course_id: 'BIG_DATA_2026', student_id: 'stu-2', assignment_id: 'assign-4', interaction_type: 'submission', grade: 20, timestamp: new Date(Date.now() - 3*24*60*60*1000).toISOString() },
-  { id: 'log-6', course_id: 'BIG_DATA_2026', student_id: 'stu-2', assignment_id: 'assign-2', interaction_type: 'submission', grade: 94, timestamp: new Date(Date.now() - 1*24*60*60*1000).toISOString() },
-  { id: 'log-7', course_id: 'BIG_DATA_2026', student_id: 'stu-3', assignment_id: 'assign-1', interaction_type: 'submission', grade: 78, timestamp: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-  { id: 'log-8', course_id: 'BIG_DATA_2026', student_id: 'stu-3', assignment_id: 'assign-4', interaction_type: 'submission', grade: 14, timestamp: new Date(Date.now() - 3*24*60*60*1000).toISOString() },
-  { id: 'log-9', course_id: 'BIG_DATA_2026', student_id: 'stu-4', assignment_id: 'assign-1', interaction_type: 'submission', grade: 62, timestamp: new Date(Date.now() - 5*24*60*60*1000).toISOString() },
-  { id: 'log-10', course_id: 'BIG_DATA_2026', student_id: 'stu-4', assignment_id: 'assign-4', interaction_type: 'submission', grade: 10, timestamp: new Date(Date.now() - 2*24*60*60*1000).toISOString() },
-  { id: 'log-11', course_id: 'BIG_DATA_2026', student_id: 'stu-4', assignment_id: 'assign-2', interaction_type: 'submission', grade: 55, timestamp: new Date(Date.now() - 12*60*60*1000).toISOString() },
-  { id: 'log-12', course_id: 'BIG_DATA_2026', student_id: 'stu-5', assignment_id: 'assign-1', interaction_type: 'submission', grade: 82, timestamp: new Date(Date.now() - 5*24*60*60*1000).toISOString() },
-  { id: 'log-13', course_id: 'BIG_DATA_2026', student_id: 'stu-5', assignment_id: 'assign-4', interaction_type: 'submission', grade: 15, timestamp: new Date(Date.now() - 2*24*60*60*1000).toISOString() },
-  { id: 'log-14', course_id: 'BIG_DATA_2026', student_id: 'stu-6', assignment_id: 'assign-1', interaction_type: 'submission', grade: 58, timestamp: new Date(Date.now() - 4*24*60*60*1000).toISOString() },
-  { id: 'log-15', course_id: 'BIG_DATA_2026', student_id: 'stu-6', assignment_id: 'assign-4', interaction_type: 'submission', grade: 12, timestamp: new Date(Date.now() - 2*24*60*60*1000).toISOString() }
-];
-
-const DEFAULT_LEARNING_ACTIVITIES = [
-  { id: 'act-1', student_id: 'stu-1', material_id: 'mat-1', activity_type: 'view', timestamp: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-  { id: 'act-2', student_id: 'stu-1', material_id: 'mat-2', activity_type: 'view', timestamp: new Date(Date.now() - 5*24*60*60*1000).toISOString() },
-  { id: 'act-3', student_id: 'stu-2', material_id: 'mat-1', activity_type: 'view', timestamp: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-  { id: 'act-4', student_id: 'stu-2', material_id: 'mat-2', activity_type: 'view', timestamp: new Date(Date.now() - 5*24*60*60*1000).toISOString() },
-  { id: 'act-5', student_id: 'stu-3', material_id: 'mat-1', activity_type: 'view', timestamp: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-  { id: 'act-6', student_id: 'stu-4', material_id: 'mat-1', activity_type: 'view', timestamp: new Date(Date.now() - 5*24*60*60*1000).toISOString() },
-  { id: 'act-7', student_id: 'stu-4', material_id: 'mat-3', activity_type: 'view', timestamp: new Date(Date.now() - 4*24*60*60*1000).toISOString() }
-];
+const demoParam = new URLSearchParams(window.location.search).get('demo');
+if (demoParam === '1') enterDemoMode();
+else if (demoParam === '0') exitDemoMode();
 
 const mockAuthListeners: any[] = [];
 
@@ -100,14 +69,7 @@ function getLocalStorageStore(table: string): any[] {
     if (raw) return JSON.parse(raw);
   } catch (e) {}
 
-  // Seed default data
-  let defaults: any[] = [];
-  if (table === 'students') defaults = DEFAULT_STUDENTS;
-  else if (table === 'instructional_materials') defaults = DEFAULT_MATERIALS;
-  else if (table === 'assignments') defaults = DEFAULT_ASSIGNMENTS;
-  else if (table === 'student_assignment_logs') defaults = DEFAULT_ASSIGNMENT_LOGS;
-  else if (table === 'student_learning_activities') defaults = DEFAULT_LEARNING_ACTIVITIES;
-
+  const defaults = DEMO_TABLES[table] || [];
   setLocalStorageStore(table, defaults);
   return defaults;
 }
@@ -219,6 +181,9 @@ function executeMockQuery(table: string, chain: Array<{ method: string; args: an
     if (method === 'eq') {
       const [col, val] = args;
       filters.push(item => item[col] === val);
+    } else if (method === 'in') {
+      const [col, vals] = args;
+      filters.push(item => (vals || []).includes(item[col]));
     } else if (method === 'order') {
       const [col, options] = args;
       orderCol = col;
@@ -301,7 +266,7 @@ const publicationDisabled = () => ({ data: null, error: { message: GRADE_PUBLICA
 async function executeMockFunction(name: string, options?: any): Promise<{ data: any; error: any }> {
   if (name === 'canvas-post-grade') return publicationDisabled();
   console.log(`[Mock Edge Function Proxy] "${name}" invoked with:`, options);
-  const customToken = options?.headers?.['x-canvas-token'] || localStorage.getItem('custom_canvas_token');
+  const customToken = isDemoMode() ? null : options?.headers?.['x-canvas-token'] || localStorage.getItem('custom_canvas_token');
   const body = options?.body || {};
   const courseId = body.courseId;
   const assignmentId = body.assignmentId;
@@ -523,170 +488,46 @@ async function executeMockFunction(name: string, options?: any): Promise<{ data:
   let data: any = null;
   switch (name) {
     case 'canvas-get-courses':
-      data = [
-        { id: 101, name: "CAP 6701: Big Data Systems & Architectures", course_code: "BIG_DATA_2026", term: { id: 2026, name: "Spring 2026" } },
-        { id: 102, name: "LIS 6938: Data Visualization Fundamentals", course_code: "DATA_VIS_2026", term: { id: 2026, name: "Spring 2026" } }
-      ];
+      data = [DEMO_COURSE];
       break;
-
     case 'canvas-get-assignments':
-      data = [
-        { id: 'canvas-assign-1', name: "Lab 1: HDFS Directory Setup", submission_types: ["online_upload"], points_possible: 100, due_at: new Date(Date.now() - 5*24*60*60*1000).toISOString() },
-        { id: 'canvas-assign-2', name: "Lab 2: MapReduce WordCount with Custom Combiner", submission_types: ["online_upload"], points_possible: 100, due_at: new Date(Date.now() + 2*24*60*60*1000).toISOString() },
-        { id: 'canvas-assign-3', name: "Lab 3: Spark Core Join and Data Ingestion", submission_types: ["online_upload"], points_possible: 100, due_at: new Date(Date.now() + 9*24*60*60*1000).toISOString() },
-        { id: 'canvas-assign-4', name: "Discussion 1: HDFS vs. Local Filesystem Scaling", submission_types: ["discussion_topic"], points_possible: 20, due_at: new Date(Date.now() - 2*24*60*60*1000).toISOString() },
-        { id: 'canvas-assign-5', name: "Discussion 2: Spark Lazy Evaluation Benefits", submission_types: ["discussion_topic"], points_possible: 20, due_at: new Date(Date.now() + 4*24*60*60*1000).toISOString() }
-      ];
+      data = demoAssignmentsForApi();
       break;
-
     case 'canvas-get-submissions': {
-      const allSubs = [
-        {
-          id: 'sub-1',
-          assignment_id: 'canvas-assign-1',
-          user_id: 'stu-1',
-          user: { short_name: 'Alexander Martinez' },
-          submission_type: 'online_upload',
-          body:
-            'Lab 1 HDFS setup: I created /user/amartinez/labs/lab1, uploaded sample logs with hdfs dfs -put, verified block replication with fsck, and listed file sizes with hdfs dfs -du -h.',
-          url: '#',
-          submitted_at: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString(),
-          score: 95,
-        },
-        {
-          id: 'sub-2',
-          assignment_id: 'canvas-assign-1',
-          user_id: 'stu-2',
-          user: { short_name: 'Sarah Chen' },
-          submission_type: 'online_upload',
-          body:
-            'Completed HDFS directory setup. Used hdfs dfs -mkdir -p, put a 200MB CSV, confirmed 3x replication, and documented NameNode vs DataNode roles briefly.',
-          url: '#',
-          submitted_at: new Date(Date.now() - 6 * 24 * 60 * 60 * 1000).toISOString(),
-          score: 98,
-        },
-        {
-          id: 'sub-3',
-          assignment_id: 'canvas-assign-2',
-          user_id: 'stu-4',
-          user: { short_name: 'Elena Rostova' },
-          submission_type: 'online_upload',
-          body:
-            'MapReduce WordCount with a custom Combiner that sums partial counts per map task before shuffle. Combiner class extends Reducer; tested on a small corpus.',
-          url: '#',
-          submitted_at: new Date(Date.now() - 12 * 60 * 60 * 1000).toISOString(),
-          score: null,
-        },
-        {
-          id: 'sub-l3-1',
-          assignment_id: 'canvas-assign-3',
-          user_id: 'stu-1',
-          user: { short_name: 'Alexander Martinez' },
-          submission_type: 'online_upload',
-          body:
-            'Lab 3 Spark join: loaded customers and orders as DataFrames, used broadcast join for the small customer dimension, wrote parquet output, and measured stage time. Sampling: stratified sampling of orders by region with fraction 0.1.',
-          url: '#',
-          submitted_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-          score: 95,
-        },
-        {
-          id: 'sub-l3-2',
-          assignment_id: 'canvas-assign-3',
-          user_id: 'stu-2',
-          user: { short_name: 'Sarah Chen' },
-          submission_type: 'online_upload',
-          body:
-            'Implemented Spark Core RDD join between clicks and sessions, cached intermediate RDDs, and ingested JSON logs with spark.read.json. Included unit tests for key skew handling.',
-          url: '#',
-          submitted_at: new Date(Date.now() - 2 * 24 * 60 * 60 * 1000).toISOString(),
-          score: 98,
-        },
-        {
-          id: 'sub-l3-3',
-          assignment_id: 'canvas-assign-3',
-          user_id: 'stu-4',
-          user: { short_name: 'Elena Rostova' },
-          submission_type: 'online_upload',
-          body:
-            'Started Lab 3 but only configured SparkSession. Did not finish the join or data ingestion steps yet.',
-          url: '#',
-          submitted_at: new Date(Date.now() - 1 * 24 * 60 * 60 * 1000).toISOString(),
-          score: null,
-        },
-      ];
       const want = String(assignmentId || body?.assignment_id || '');
-      data = want ? allSubs.filter((s) => String(s.assignment_id) === want) : allSubs;
+      data = want ? DEMO_SUBMISSIONS.filter((s) => s.assignment_id === want) : DEMO_SUBMISSIONS;
       break;
     }
-
     case 'canvas-get-discussions':
-      data = [
-        { id: 'disc-1', title: "Discussion 1: HDFS vs. Local Filesystem Scaling", message: "Discuss when you would choose HDFS over a standard local system.", last_reply_at: new Date().toISOString() },
-        { id: 'disc-2', title: "Discussion 2: Spark Lazy Evaluation Benefits", message: "Discuss how lazy evaluation optimizes execution plans in Apache Spark.", last_reply_at: new Date().toISOString() }
-      ];
+      data = DEMO_DISCUSSIONS.map((d) => {
+        const entries = demoDiscussionEntries(d.id);
+        return { ...d, discussion_subentry_count: entries.length, needs_grading_count: new Set(entries.map((e: any) => e.user_id)).size };
+      });
       break;
-
     case 'canvas-get-discussion-entries':
-      data = [
-        { id: 'entry-1', user_name: "Alexander Martinez", message: "I think local filesystems are better for smaller datasets under 10GB...", created_at: new Date(Date.now() - 3*24*60*60*1000).toISOString() },
-        { id: 'entry-2', user_name: "Sarah Chen", message: "Agreed, HDFS only shines when files exceed the storage limit of a single server...", created_at: new Date(Date.now() - 2*24*60*60*1000).toISOString() }
-      ];
+      data = demoDiscussionEntries(String(topicId));
       break;
-
     case 'canvas-get-dashboard-stats':
-      data = {
-        todo: [
-          { assignment: { id: 'canvas-assign-2', name: "Lab 2: MapReduce Custom Combiner", submission_types: ["online_upload"] }, submitted_at: new Date().toISOString() }
-        ],
-        recentSubmissions: [
-          { user: { short_name: "Alexander Martinez" }, assignment: { name: "Lab 1: HDFS Directory Setup" }, submitted_at: new Date(Date.now() - 6*24*60*60*1000).toISOString() },
-          { user: { short_name: "Sarah Chen" }, assignment: { name: "Lab 1: HDFS Directory Setup" }, submitted_at: new Date(Date.now() - 6*24*60*60*1000).toISOString() }
-        ]
-      };
+      data = demoDashboardStats();
       break;
-
     case 'canvas-get-analytics-summaries':
-      data = [
-        { student_id: 'stu-1', student_name: "Alexander Martinez", page_views: 120, participations: 15 },
-        { student_id: 'stu-2', student_name: "Sarah Chen", page_views: 145, participations: 18 },
-        { student_id: 'stu-3', student_name: "Marcus Thompson", page_views: 85, participations: 8 },
-        { student_id: 'stu-4', student_name: "Elena Rostova", page_views: 45, participations: 4 },
-        { student_id: 'stu-5', student_name: "David Kim", page_views: 95, participations: 10 },
-        { student_id: 'stu-6', student_name: "Emily Watson", page_views: 35, participations: 3 }
-      ];
+      data = demoAnalyticsSummaries();
       break;
-
     case 'canvas-get-page-views':
-      data = [
-        { url: "http://canvas/courses/101/wiki", action: "view", created_at: new Date().toISOString() }
-      ];
+      data = demoPageViews(String(studentId));
       break;
-
     case 'canvas-get-student-course-activity':
-      data = {
-        page_views: 45,
-        participations: 4
-      };
+      data = demoStudentCourseActivity(String(studentId));
       break;
-
     case 'canvas-post-discussion-reply':
       data = { success: true, id: 'entry-' + Math.random().toString(36).substring(7) };
       break;
-
-    case 'canvas-get-modules':
-      data = [
-        {
-          id: 'mock-mod-1',
-          name: 'Module 1 - Week 1: Introduction to Big Data',
-          items: [
-            { id: 'mock-item-1', title: 'Welcome Message', type: 'SubHeader', indent: 0 },
-            { id: 'mock-item-2', title: 'Course Syllabus', type: 'File', content_id: 'syllabus-pdf', indent: 1 },
-            { id: 'mock-item-3', title: 'Icebreaker: Introduce Yourself', type: 'Discussion', content_id: 'disc-1', indent: 1 }
-          ]
-        }
-      ];
+    case 'canvas-get-course-files':
+      data = DEMO_COURSE_FILES;
       break;
-
+    case 'canvas-get-modules':
+      data = DEMO_MODULES;
+      break;
     default:
       data = { success: true };
   }
@@ -697,6 +538,9 @@ async function executeMockFunction(name: string, options?: any): Promise<{ data:
 function createSafeQueryChain(table: string, chain: Array<{ method: string; args: any[] }> = []): any {
   const target = {
     then(onfulfilled?: (value: any) => any, onrejected?: (reason: any) => any) {
+      if (isDemoMode() && table in DEMO_TABLES) {
+        return Promise.resolve(executeMockQuery(table, chain)).then(onfulfilled, onrejected);
+      }
       let query = realSupabase.from(table);
       for (const step of chain) {
         if (typeof (query as any)[step.method] === 'function') {
@@ -918,6 +762,7 @@ export const supabase = {
     async invoke(name: string, options?: any) {
       // Grade publication is contained server-side too; never reach the Edge or mock proxy.
       if (name === 'canvas-post-grade') return publicationDisabled();
+      if (isDemoMode()) return await executeMockFunction(name, options);
       try {
         const res = await realSupabase.functions.invoke(name, options);
         if (res.error) {

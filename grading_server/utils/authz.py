@@ -35,8 +35,10 @@ from grading_server.utils.supabase_client import bind_request_client, reset_requ
 STAFF_ROLES = frozenset({"teacher", "ta"})
 _CANVAS_ID = re.compile(r"^\d{1,20}$")
 # Offline Teacher Hub fixtures in src/lib/supabase.ts (canvas-get-* mock fallback).
-_LOCAL_MOCK_COURSES = frozenset({"101", "102"})
+# Must never be a real Canvas course ID: membership is auto-granted for these (src/lib/demoCourse.ts).
+_LOCAL_MOCK_COURSES = frozenset({"990000101"})
 _LOCAL_MOCK_ASSIGNMENT = re.compile(r"^(canvas-assign-\d+|disc-\d+)$")
+_demo_memberships: set[tuple[str, str]] = set()
 _ASYMMETRIC_ALGS = ("ES256", "RS256")
 _ASSIGNMENT_CACHE_TTL = 600.0
 _SCHEMA_MISSING = ("pgrst205", "does not exist", "could not find the table", "could not find the relation")
@@ -133,7 +135,8 @@ def verify_access_token(token: str) -> Principal:
     try:
         claims = jwt.decode(
             token, key, algorithms=[alg], audience="authenticated", issuer=_issuer(),
-            options={"require": ["exp", "sub", "aud", "iss"]},
+            # Clocks drift, so a fresh token's iat can be seconds "in the future"; exp stays strict.
+            options={"require": ["exp", "sub", "aud", "iss"], "verify_iat": False},
         )
     except jwt.ExpiredSignatureError:
         raise AuthError("TOKEN_EXPIRED", 401, "Session expired; sign in again.")
@@ -355,6 +358,11 @@ def _authorize(scope: str):
     assignment_id = str(params.get("assignment_id") or "").strip()
     # Local mock hub (EDUCONNECT_LOCAL_MOCK_GRADE=1): identity-only for fixture course/assignment ids.
     if is_local_mock_scope(course_id, assignment_id if scope == "assignment" or assignment_id else ""):
+        # RLS can_manage_course() still needs a membership row for DB writes on the synthetic course.
+        key = (principal.user_id, course_id)
+        if key not in _demo_memberships:
+            _ensure_membership_for_rls(principal.user_id, course_id, "teacher")
+            _demo_memberships.add(key)
         return client
     if not _CANVAS_ID.match(course_id):
         raise AuthError("COURSE_REQUIRED", 400, "A numeric course_id is required.")

@@ -7,6 +7,7 @@ import asyncio
 import threading
 import time
 import traceback
+from pathlib import Path
 from typing import TypedDict, Literal
 from pydantic import BaseModel
 
@@ -1529,7 +1530,9 @@ def _reconcile_verdict_explanation(
         credit = ""
         just = ""
         withheld = ""
-        if covered:
+        if score <= 0:
+            credit = f"No credit (0/{max_score:g}) for {criterion}."
+        elif covered:
             credit = (
                 f"Partial credit ({score:g}/{max_score:g}) for covering: "
                 + ", ".join(covered)
@@ -1573,8 +1576,10 @@ def _reconcile_verdict_explanation(
                         f"Awarded {score:g}/{max_score:g}. The response does not demonstrate "
                         f"{criterion} with enough depth or specificity for full marks."
                     )
-        if not credit:
-            if covered:
+        if not credit or (score <= 0 and credit.strip().lower().rstrip(".") in ("not applicable", "n/a", "none")):
+            if score <= 0:
+                credit = f"No credit (0/{max_score:g}) for {criterion}."
+            elif covered:
                 credit = (
                     f"Partial credit ({score:g}/{max_score:g}) for covering: "
                     + ", ".join(covered)
@@ -2199,7 +2204,7 @@ RAG_STRONG_SIMILARITY = 0.45
 _EMBED_CONCURRENCY = threading.Semaphore(2)
 # Cap concurrent criterion grading LLM calls. Unbounded gather + no Gemini HTTP
 # timeout starved the default to_thread pool and left /api/grade hung for minutes.
-_GRADE_LLM_CONCURRENCY = 3
+_GRADE_LLM_CONCURRENCY = max(1, int(os.getenv("GRADE_LLM_CONCURRENCY", "3")))
 _GRADE_LLM_SEM = threading.Semaphore(_GRADE_LLM_CONCURRENCY)
 # Cap concurrent /api/grade requests. Continuous grading of large DOCX/PDF
 # submissions stacked in threaded Flask and OOM'd the 2GB Render instance.
@@ -2596,7 +2601,7 @@ async def _gp(
     raw_score = _as_points(r.get("score", 0))
     if raw_score < _as_points(max_score) and not withheld:
         withheld = (
-            f"Awarded {raw_score}/{_as_points(max_score)} (partial). "
+            f"Awarded {raw_score}/{_as_points(max_score)}{' (partial)' if raw_score > 0 else ''}. "
             "Full rubric expectations were not fully met for this criterion."
         )
 
@@ -3534,7 +3539,7 @@ async def grade_submission():
                     elif filename.endswith(".docx"):
                         part = _extract_docx(file_bytes, api_key=llm_api_key, provider=llm_provider)
                     elif filename.endswith(".pptx"):
-                        part = _extract_pptx(file_bytes)
+                        part = _extract_pptx(file_bytes, api_key=llm_api_key, provider=llm_provider)
                     elif filename.endswith(".ppt"):
                         part = "This is a legacy .ppt file; content could not be extracted for AI grading. Please review manually."
                     elif filename.endswith((".txt", ".py", ".java", ".cpp", ".c", ".h", ".js", ".ts", ".tsx", ".jsx", ".r", ".sql", ".cs", ".go", ".rb", ".swift", ".kt", ".md")):
@@ -3618,7 +3623,7 @@ async def grade_submission():
                             if filename.endswith(".docx") or (is_ooxml and "word" in filename):
                                 return _extract_docx(file_bytes, api_key=llm_api_key, provider=llm_provider)
                             if filename.endswith(".pptx") or (is_ooxml and "ppt" in filename):
-                                return _extract_pptx(file_bytes)
+                                return _extract_pptx(file_bytes, api_key=llm_api_key, provider=llm_provider)
                             if filename.endswith(".ppt"):
                                 return "This is a legacy .ppt file; content could not be extracted for AI grading. Please review manually."
                             if filename.endswith((
@@ -3648,7 +3653,7 @@ async def grade_submission():
                                 try:
                                     return _extract_docx(file_bytes, api_key=llm_api_key, provider=llm_provider)
                                 except Exception:
-                                    return _extract_pptx(file_bytes)
+                                    return _extract_pptx(file_bytes, api_key=llm_api_key, provider=llm_provider)
                             return ""
 
                         extracted = await asyncio.to_thread(_extract_one)
@@ -4215,7 +4220,7 @@ async def ingest_file():
         elif filename.endswith(".docx"):
             course_material_text = _extract_docx(file_bytes, api_key=llm_api_key, provider=llm_provider)
         elif filename.endswith(".pptx"):
-            course_material_text = _extract_pptx(file_bytes)
+            course_material_text = _extract_pptx(file_bytes, api_key=llm_api_key, provider=llm_provider)
         elif filename.endswith(".ppt"):
             course_material_text = "This is a legacy .ppt file; content could not be extracted for AI grading. Please review manually."
         elif filename.endswith(".txt"):
@@ -5093,6 +5098,9 @@ def _download_canvas_file_bytes(
     canvas_token: str | None,
 ) -> bytes:
     """Download course-file bytes, refreshing stale Canvas URLs and media stubs."""
+    demo_bytes = _read_demo_file(file_url) if file_url else None
+    if demo_bytes is not None:
+        return demo_bytes
     resolved = _resolve_canvas_download_url(
         file_url=file_url,
         canvas_file_id=canvas_file_id,
@@ -5121,12 +5129,32 @@ def _download_canvas_file_bytes(
         return _download_canvas_bytes(media_url, canvas_token)
 
 
+_DEMO_FILES_DIR = Path(__file__).resolve().parent.parent / "public" / "demo-files"
+_DEMO_FILE_URL = re.compile(r"^/demo-files/([A-Za-z0-9_.-]+)$")
+
+
+def _read_demo_file(url: str) -> bytes | None:
+    """Synthetic demo-course files, served from disk only with EDUCONNECT_LOCAL_MOCK_GRADE=1."""
+    from grading_server.utils.authz import local_mock_grade_enabled
+
+    m = _DEMO_FILE_URL.match(url)
+    if not m or not local_mock_grade_enabled():
+        return None
+    path = _DEMO_FILES_DIR / m.group(1)
+    if not path.is_file():
+        raise ValueError(f"Demo file not found: {m.group(1)}")
+    return path.read_bytes()
+
+
 def _download_canvas_bytes(file_url: str, canvas_token: str | None = None) -> bytes:
     """Download a Canvas-hosted file with size limit and SSRF checks on every redirect hop.
 
     The Canvas token is sent only to the configured Canvas host, never to storage/CDN hosts.
     """
     url = str(file_url)
+    demo_bytes = _read_demo_file(url)
+    if demo_bytes is not None:
+        return demo_bytes
     for _ in range(_MAX_REDIRECTS + 1):
         rejection = _canvas_url_rejection(url)
         if rejection:
@@ -5515,22 +5543,9 @@ def _extract_docx(file_bytes: bytes, api_key: str | None = None, provider: str |
     return _parse_docx(file_bytes, api_key=api_key, provider=provider)
 
 
-def _extract_pptx(file_bytes: bytes) -> str:
-    """Extract text from PPTX using python-pptx."""
-    import io
-    from pptx import Presentation
-    prs = Presentation(io.BytesIO(file_bytes))
-    lines = []
-    for i, slide in enumerate(prs.slides, start=1):
-        lines.append(f"=== Slide {i} ===")
-        for shape in slide.shapes:
-            if shape.has_text_frame:
-                for para in shape.text_frame.paragraphs:
-                    text = para.text.strip()
-                    if text:
-                        lines.append(text)
-        lines.append("")
-    return "\n".join(lines)
+def _extract_pptx(file_bytes: bytes, api_key: str | None = None, provider: str | None = None) -> str:
+    """Extract PPTX text/tables and describe slide pictures via vision."""
+    return _parse_pptx(file_bytes, api_key=api_key, provider=provider)
 
 
 def _extract_image(

@@ -530,6 +530,13 @@ async def ingest_course_material(
                 .upsert(criteria_rows, on_conflict="course_id,assignment_id,criterion_id")
                 .execute()
         )
+        # Criteria removed from the instructor's rubric must not keep counting toward the total.
+        await asyncio.to_thread(
+            lambda: sb.table("rubric_criteria").delete()
+                .eq("course_id", course_id).eq("assignment_id", str(assignment_id))
+                .not_.in_("criterion_id", [r["criterion_id"] for r in criteria_rows])
+                .execute()
+        )
         criteria_stored = len(criteria_rows)
 
     exemplars_stored = 0

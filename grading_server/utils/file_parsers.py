@@ -29,7 +29,7 @@ def parse_submission(
     elif "wordprocessingml" in ct or "docx" in ct:
         return _parse_docx(file_bytes, api_key=api_key, provider=provider)
     elif "presentationml" in ct or "pptx" in ct:
-        return _parse_pptx(file_bytes)
+        return _parse_pptx(file_bytes, api_key=api_key, provider=provider)
     elif "ms-powerpoint" in ct or "ppt" in ct:
         return "This is a legacy .ppt file; content could not be extracted for AI grading. Please review manually."
     elif "text" in ct:
@@ -160,10 +160,21 @@ def _parse_pdf(file_bytes: bytes, api_key: str | None = None, provider: str | No
 
         if vision_budget > 0 and _page_needs_vision(page, text):
             try:
-                # 1.0x render uses far less RAM than 1.5x on multi-page PDFs
-                pix = page.get_pixmap(matrix=fitz.Matrix(1.0, 1.0), alpha=False)
-                png_bytes = pix.tobytes("png")
-                pix = None
+                images = page.get_images(full=True) if text else []
+                if images:
+                    # Text is already extracted, so send just the largest figure: smaller vision
+                    # input and output than a whole-page render, roughly halving the call.
+                    xref = max(images, key=lambda im: im[2] * im[3])[0]
+                    fig = fitz.Pixmap(doc, xref)
+                    if fig.n - fig.alpha > 3:  # CMYK can't be written as PNG
+                        fig = fitz.Pixmap(fitz.csRGB, fig)
+                    png_bytes = fig.tobytes("png")
+                    fig = None
+                else:
+                    # 1.0x render uses far less RAM than 1.5x on multi-page PDFs
+                    pix = page.get_pixmap(matrix=fitz.Matrix(1.0, 1.0), alpha=False)
+                    png_bytes = pix.tobytes("png")
+                    pix = None
                 description = _describe_visual(png_bytes, "image/png", api_key=api_key, provider=provider)
                 png_bytes = None
                 if description:
@@ -371,11 +382,30 @@ def _parse_docx(file_bytes: bytes, api_key: str | None = None, provider: str | N
     return "\n\n".join(parts)
 
 
-def _parse_pptx(file_bytes: bytes) -> str:
-    """Extract text from a PPTX file using python-pptx."""
+def _parse_pptx(file_bytes: bytes, api_key: str | None = None, provider: str | None = None) -> str:
+    """Extract PPTX text/tables and describe up to 3 slide pictures via vision (in parallel)."""
+    from concurrent.futures import ThreadPoolExecutor
+
     from pptx import Presentation
+    from pptx.enum.shapes import MSO_SHAPE_TYPE
 
     prs = Presentation(io.BytesIO(file_bytes))
+    pictures: list[tuple[int, bytes, str]] = []
+    if api_key and provider:
+        for i, slide in enumerate(prs.slides, start=1):
+            for s in slide.shapes:
+                if s.shape_type == MSO_SHAPE_TYPE.PICTURE and len(pictures) < 3:
+                    pictures.append((i, s.image.blob, s.image.content_type))
+    descriptions: dict[int, list[str]] = {}
+    if pictures:
+        with ThreadPoolExecutor(max_workers=len(pictures)) as pool:
+            results = pool.map(
+                lambda p: _describe_visual(p[1], p[2], api_key=api_key, provider=provider), pictures
+            )
+            for (slide_no, _, _), desc in zip(pictures, results):
+                if desc:
+                    descriptions.setdefault(slide_no, []).append(desc)
+
     lines = []
     for i, slide in enumerate(prs.slides, start=1):
         lines.append(f"=== Slide {i} ===")
@@ -394,11 +424,12 @@ def _parse_pptx(file_bytes: bytes) -> str:
                             lines.append(" | ".join(cells))
                 except Exception:
                     pass
+        for desc in descriptions.get(i, []):
+            lines.append(f"[FIGURE / VISUAL on slide {i} - treat as present in the submission]\n{desc}")
         # Note pictures so graders don't claim "no images"
         try:
-            from pptx.enum.shapes import MSO_SHAPE_TYPE
             pic_count = sum(1 for s in slide.shapes if s.shape_type == MSO_SHAPE_TYPE.PICTURE)
-            if pic_count:
+            if pic_count and not descriptions.get(i):
                 lines.append(
                     f"[FIGURE / VISUAL: {pic_count} image(s)/chart(s) embedded on this slide — "
                     f"treat as present in the submission]"

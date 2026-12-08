@@ -80,7 +80,8 @@ const TeacherDashboard: React.FC<TeacherDashboardProps> = (props) => {
         const todoArray = Array.isArray(data.todo) ? data.todo : [];
         const recentArray = Array.isArray(data.recentSubmissions) ? data.recentSubmissions : [];
 
-        let totalRecent = recentArray.map((s: any) => ({ ...s, courseName: activeCourse?.name || 'Canvas Course' }));
+        const courseName = JSON.parse(localStorage.getItem('active_canvas_course') || '{}').name || 'Canvas Course';
+        let totalRecent = recentArray.map((s: any) => ({ ...s, courseName }));
 
         totalRecent.sort((a, b) => new Date(b.submitted_at).getTime() - new Date(a.submitted_at).getTime());
         const topRecent = totalRecent.slice(0, 10);

@@ -5,7 +5,7 @@ import { AppPath } from '@/src/App';
 import * as Icons from '@/src/components/ui/Icons';
 import ThemeToggle from '@/src/components/ui/ThemeToggle';
 import { canvasAPI } from '@/src/services/canvasAPI';
-import { supabase } from '@/src/lib/supabase';
+import { supabase, isDemoMode } from '@/src/lib/supabase';
 import {
     LLM_PROVIDERS,
     LlmProviderId,
@@ -50,7 +50,7 @@ const CanvasSync: React.FC<CanvasSyncProps> = (props) => {
                 if (user?.email) {
                     const stored = await canvasAPI.fetchTokenFromBackend(user.email);
                     if (stored) {
-                        if (stored.canvas_token) {
+                        if (stored.canvas_token && !isDemoMode()) {
                             setToken(stored.canvas_token);
                             localStorage.setItem('custom_canvas_token', stored.canvas_token);
                         }

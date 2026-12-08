@@ -199,7 +199,7 @@ const StudentsAnalytics: React.FC<StudentsAnalyticsProps> = ({ onBack, onNavigat
         }
 
         const nativePosts = allDiscussionEntries.filter(e => e.user_id?.toString() === s.id).length;
-        const discussionPosts = studentInteractions.filter(i => i.interaction_type === 'discussion_post').length + nativePosts;
+        const discussionPosts = nativePosts || studentInteractions.filter(i => i.interaction_type === 'discussion_post').length;
 
         const matPercent = (materialsViewed / totalMaterials) * 50;
         const boundedMatPercent = Math.min(50, matPercent);
@@ -248,7 +248,9 @@ const StudentsAnalytics: React.FC<StudentsAnalyticsProps> = ({ onBack, onNavigat
       const avgEngagement = totalStudents ? Math.round((activeStudents / totalStudents) * 100) + '%' : '0%';
       const avgCompletion = totalStudents ? Math.round(processedStudents.reduce((acc, s) => acc + s.stats.completionPercent, 0) / totalStudents) + '%' : '0%';
       const weeklyCanvasPosts = allDiscussionEntries.filter(e => dayjs(e.created_at).isAfter(oneWeekAgo)).length;
-      const weeklyPostsCount = (interactions || []).filter(i => i.interaction_type === 'discussion_post' && dayjs(i.timestamp).isAfter(oneWeekAgo)).length + weeklyCanvasPosts;
+      const weeklyPostsCount = allDiscussionEntries.length
+        ? weeklyCanvasPosts
+        : (interactions || []).filter(i => i.interaction_type === 'discussion_post' && dayjs(i.timestamp).isAfter(oneWeekAgo)).length;
 
       setAnalyticsStats({
         avgEngagement,
@@ -420,7 +422,7 @@ const StudentsAnalytics: React.FC<StudentsAnalyticsProps> = ({ onBack, onNavigat
               <h1 className="text-4xl md:text-5xl font-black text-[var(--text-primary)] mb-2 tracking-tighter font-['Space_Grotesk']">
                 Insights & Directory
               </h1>
-              <p className="text-zinc-500 dark:text-zinc-400 font-bold">Track student growth and resource engagement for BIG_DATA_2026.</p>
+              <p className="text-zinc-500 dark:text-zinc-400 font-bold">Track student growth and resource engagement for {JSON.parse(localStorage.getItem('active_canvas_course') || '{}').name || 'this course'}.</p>
             </div>
             <div className="flex items-center space-x-4">
               <ThemeToggle />

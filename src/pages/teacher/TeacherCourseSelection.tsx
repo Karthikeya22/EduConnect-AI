@@ -7,7 +7,7 @@ import * as Icons from '@/src/components/ui/Icons';
 import ThemeToggle from '@/src/components/ui/ThemeToggle';
 import BackgroundParticles from '@/src/components/layout/BackgroundParticles';
 
-import { supabase } from '@/src/lib/supabase';
+import { supabase, isDemoMode, enterDemoMode, exitDemoMode } from '@/src/lib/supabase';
 import {
   LLM_PROVIDERS,
   LlmProviderId,
@@ -271,7 +271,7 @@ export default function TeacherCourseSelection({ onLogout }: { onLogout?: () => 
         if (user?.email) {
           const stored = await canvasAPI.fetchTokenFromBackend(user.email);
           if (stored) {
-            if (stored.canvas_token) {
+            if (stored.canvas_token && !isDemoMode()) {
               setCustomToken(stored.canvas_token);
               localStorage.setItem('custom_canvas_token', stored.canvas_token);
               if (stored.canvas_token_expiry) {
@@ -363,6 +363,43 @@ export default function TeacherCourseSelection({ onLogout }: { onLogout?: () => 
           <p className="text-lg text-[var(--text-secondary)] font-medium max-w-2xl mx-auto">
             Your dashboard will automatically isolate data, assignments, and analytics strictly to the active course you select below.
           </p>
+
+          {/* Demo course: synthetic data only, no Canvas connection */}
+          <div className="mt-10 max-w-2xl mx-auto relative overflow-hidden rounded-[2rem] border-2 border-dashed border-[var(--brand-primary)]/40 bg-[var(--bg-card)] p-5 text-left shadow-[var(--shadow-lg)] flex flex-col md:flex-row md:items-center gap-4">
+            <div className="w-12 h-12 shrink-0 rounded-2xl bg-[var(--brand-primary)]/10 text-[var(--brand-primary)] flex items-center justify-center">
+              <Icons.IconSparkles className="w-6 h-6" />
+            </div>
+            <div className="flex-1">
+              <div className="flex items-center gap-2 mb-1">
+                <h3 className="text-sm font-black text-[var(--text-primary)] tracking-tight">
+                  {isDemoMode() ? 'Demo mode is on' : 'Explore with a demo course'}
+                </h3>
+                <span className="text-[9px] font-black uppercase tracking-widest bg-amber-500/10 text-amber-600 dark:text-amber-400 px-2 py-0.5 rounded-full border border-amber-500/20">
+                  Synthetic data
+                </span>
+              </div>
+              <p className="text-xs font-medium text-[var(--text-secondary)]">
+                EDT 6990 · 14 fictional students · papers, decks, charts and discussions to grade. No Canvas key needed; nothing is posted to Canvas.
+              </p>
+            </div>
+            <div className="flex flex-col gap-2 shrink-0">
+              <button
+                onClick={() => { enterDemoMode(); navigate('/teacher/dashboard'); }}
+                className="px-5 py-2.5 bg-[var(--brand-primary)] text-white text-xs font-black uppercase tracking-widest rounded-[1rem] hover:brightness-110 transition-all shadow-[var(--shadow-lg)] flex items-center justify-center gap-2"
+              >
+                <Icons.IconSparkles className="w-4 h-4" />
+                {isDemoMode() ? 'Open Demo Course' : 'Try Demo Course'}
+              </button>
+              {isDemoMode() && (
+                <button
+                  onClick={() => { exitDemoMode(); window.location.reload(); }}
+                  className="text-[10px] font-black uppercase tracking-widest text-[var(--text-muted)] hover:text-[var(--text-primary)] transition-colors flex items-center justify-center gap-1"
+                >
+                  <Icons.IconX className="w-3 h-3" /> Exit demo
+                </button>
+              )}
+            </div>
+          </div>
 
           {/* API Key Configurator */}
           <div className="mt-12 bg-[var(--bg-card)] border-2 border-[var(--border-primary)] rounded-[2.5rem] p-6 text-left max-w-2xl mx-auto shadow-[var(--shadow-xl)]">

@@ -3,6 +3,7 @@ import { gsap } from 'gsap';
 import * as Icons from '../../components/ui/Icons';
 import { canvasAPI } from '../../services/canvasAPI';
 import { supabase } from '../../lib/supabase';
+import { DEMO_COURSE_ID } from '../../lib/demoCourse';
 import JSZip from 'jszip';
 import { saveAs } from 'file-saver';
 import { GradingResult } from '../../components/grading/GradingResult';
@@ -1392,9 +1393,9 @@ export default function GradingHub({ onBack, onNavigateTo, currentPath, onLogout
     return enqueueGradeRequest(async () => {
     try {
       await requireGradingSession();
-      // Offline mock hub courses (101/102) grade without a Canvas token when the
+      // The synthetic demo course grades without a Canvas token when the
       // server has EDUCONNECT_LOCAL_MOCK_GRADE=1. Real Canvas courses still need a token.
-      const mockHubCourse = ['101', '102'].includes(String(selectedCourse || ''));
+      const mockHubCourse = String(selectedCourse || '') === String(DEMO_COURSE_ID);
       if (!mockHubCourse && !localStorage.getItem('custom_canvas_token')) {
         throw new Error(
           'Connect your Canvas API token (Course Selection → Verify Canvas) so the assignment can be verified before AI grading.',
