@@ -17,7 +17,7 @@ import {
   DEMO_ASSIGNMENTS, DEMO_COURSE_ID, DEMO_DISCUSSIONS, DEMO_SUBMISSIONS, demoDiscussionEntries,
 } from '../src/lib/demoCourse';
 
-const API = 'http://127.0.0.1:5557';
+const API = process.env.GRADING_API_URL || 'http://127.0.0.1:5557';
 const CONCURRENCY = 3;
 
 // Band each submission was written to land in (see scripts/generate_demo_files.py).
